@@ -1,0 +1,1 @@
+"""IntelliResearch AI backend package."""
