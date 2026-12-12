@@ -262,6 +262,7 @@ python -m scripts.test_groq
 
 ### Verified checks
 
+- The existing test suite completed with **27 passed** (`python -m pytest -q`).
 - The Phase 2 focused test suite completed with **15 passing tests**.
 - FastAPI smoke checks returned health `200`, upload `201`, and a live Groq
   answer with a document citation; session isolation and validation were also
@@ -270,14 +271,26 @@ python -m scripts.test_groq
   Groq-generated answer with a filename/page citation, source excerpt, and
   cosine similarity score.
 
-These are recorded development checks; the complete test suite has not been
-rerun as part of this publishing-preparation step.
-
 ## Application screenshots
 
-The `screenshots/` directory is reserved for desktop and mobile captures of the
-running application. No screenshot is included yet; add the approved captures
-here and link them in this section before public release.
+<table>
+  <tr>
+    <th>Welcome screen</th>
+    <th>PDF upload and indexing</th>
+  </tr>
+  <tr>
+    <td><img src="screenshots/home.png" alt="IntelliResearch AI welcome screen" width="480"></td>
+    <td><img src="screenshots/document-upload.png" alt="PDF upload and indexed document list" width="480"></td>
+  </tr>
+  <tr>
+    <th>Generated answer</th>
+    <th>Expanded source citations</th>
+  </tr>
+  <tr>
+    <td><img src="screenshots/question-answer.png" alt="Generated answer with page citation" width="480"></td>
+    <td><img src="screenshots/source-references.png" alt="Expanded source excerpts and similarity scores" width="480"></td>
+  </tr>
+</table>
 
 ## Current limitations
 
