@@ -1,12 +1,13 @@
 """REST endpoints for document upload, grounded questions, and session state."""
 
 import logging
+import math
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.api.schemas import (
@@ -21,6 +22,7 @@ from backend.app.api.schemas import (
     SourceReferenceResponse,
     UploadResponse,
 )
+from backend.app.api.request_limits import FixedWindowRateLimiter
 from backend.app.api.session_manager import session_manager
 from backend.app.ingestion.pdf_loader import PDFProcessingError
 from backend.app.services.rag_pipeline import (
@@ -32,7 +34,24 @@ from backend.app.services.rag_pipeline import (
 logger = logging.getLogger(__name__)
 router = APIRouter()
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_FILES = 5
 UPLOAD_CHUNK_BYTES = 1024 * 1024
+REQUEST_RATE_LIMITS = {"/upload": 5, "/ask": 30}
+REQUEST_RATE_WINDOW_SECONDS = 60
+request_rate_limiter = FixedWindowRateLimiter(
+    REQUEST_RATE_LIMITS,
+    window_seconds=REQUEST_RATE_WINDOW_SECONDS,
+)
+
+
+def _enforce_request_limit(request: Request) -> None:
+    retry_after = request_rate_limiter.check(request.url.path)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="Request limit exceeded. Try again after the current rate window.",
+            headers={"Retry-After": str(math.ceil(retry_after))},
+        )
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -40,7 +59,12 @@ async def health() -> HealthResponse:
     return HealthResponse()
 
 
-@router.post("/upload", response_model=UploadResponse, status_code=201)
+@router.post(
+    "/upload",
+    response_model=UploadResponse,
+    status_code=201,
+    dependencies=[Depends(_enforce_request_limit)],
+)
 async def upload_documents(
     session_id: Annotated[str, Form(min_length=1, max_length=128)],
     files: Annotated[list[UploadFile], File(description="One or more PDF files.")],
@@ -48,6 +72,11 @@ async def upload_documents(
     active_session_id = _normalize_session_id(session_id)
     if not files:
         raise HTTPException(status_code=422, detail="Upload at least one PDF file.")
+    if len(files) > MAX_UPLOAD_FILES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload no more than {MAX_UPLOAD_FILES} PDF files at a time.",
+        )
 
     filenames = [_validated_filename(upload.filename) for upload in files]
     if len({name.casefold() for name in filenames}) != len(filenames):
@@ -103,7 +132,11 @@ async def upload_documents(
             await upload.close()
 
 
-@router.post("/ask", response_model=AskResponse)
+@router.post(
+    "/ask",
+    response_model=AskResponse,
+    dependencies=[Depends(_enforce_request_limit)],
+)
 async def ask(request: AskRequest) -> AskResponse:
     session_id = _normalize_session_id(request.session_id)
     state = session_manager.get(session_id)
@@ -258,21 +291,21 @@ async def _save_uploads(
     temporary_root: Path,
 ) -> list[Path]:
     paths: list[Path] = []
+    total_request_bytes = 0
     for index, (upload, filename) in enumerate(zip(uploads, filenames)):
         file_directory = temporary_root / str(index)
         file_directory.mkdir()
         path = file_directory / filename
-        total_bytes = 0
         with path.open("wb") as target:
             while content := await upload.read(UPLOAD_CHUNK_BYTES):
-                total_bytes += len(content)
-                if total_bytes > MAX_UPLOAD_BYTES:
+                total_request_bytes += len(content)
+                if total_request_bytes > MAX_UPLOAD_BYTES:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"{filename} exceeds the 20 MB upload limit.",
+                        detail="The upload exceeds the 20 MiB request limit.",
                     )
                 target.write(content)
-        if total_bytes == 0:
+        if path.stat().st_size == 0:
             raise HTTPException(status_code=422, detail=f"{filename} is empty.")
         paths.append(path)
     return paths

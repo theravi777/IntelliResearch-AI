@@ -13,7 +13,8 @@ DEFAULT_API_URL = os.getenv(
     "INTELLIRESEARCH_API_URL",
     "http://127.0.0.1:8000",
 ).rstrip("/")
-REQUEST_TIMEOUT = (5, 180)
+BACKEND_CONNECT_TIMEOUT_SECONDS = 75
+REQUEST_TIMEOUT = (BACKEND_CONNECT_TIMEOUT_SECONDS, 240)
 
 st.set_page_config(
     page_title="IntelliResearch AI",
@@ -297,7 +298,10 @@ st.markdown(
 @st.cache_data(ttl=15, show_spinner=False)
 def _check_backend(api_url: str) -> tuple[bool, str]:
     try:
-        response = requests.get(f"{api_url}/health", timeout=5)
+        response = requests.get(
+            f"{api_url}/health",
+            timeout=(BACKEND_CONNECT_TIMEOUT_SECONDS, 5),
+        )
         response.raise_for_status()
     except requests.RequestException:
         return False, "Backend unavailable"
@@ -310,7 +314,7 @@ def _fetch_documents(api_url: str, session_id: str) -> tuple[list[str], str | No
         response = requests.get(
             f"{api_url}/documents",
             params={"session_id": session_id},
-            timeout=10,
+            timeout=(BACKEND_CONNECT_TIMEOUT_SECONDS, 10),
         )
         response.raise_for_status()
         payload = response.json()
