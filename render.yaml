@@ -16,7 +16,7 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: CORS_ORIGINS
-        sync: false
+        value: https://intelliresearch-ui.onrender.com
 
   - type: web
     name: intelliresearch-ui
@@ -30,4 +30,4 @@ services:
       - key: PYTHON_VERSION
         value: 3.14.10
       - key: INTELLIRESEARCH_API_URL
-        sync: false
+        value: https://intelliresearch-api-4y4j.onrender.com
