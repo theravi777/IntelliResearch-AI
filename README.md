@@ -17,6 +17,13 @@ assistant for asking questions about PDF documents. It extracts and indexes
 document text locally, retrieves relevant passages, and uses Groq to generate
 answers with source filenames, page numbers, excerpts, and similarity scores.
 
+## Live demo
+
+Try the deployed Streamlit application at
+<https://intelliresearch-ui.onrender.com>. The FastAPI backend is deployed as a
+separate service at <https://intelliresearch-api-4y4j.onrender.com>; the Groq
+API key is configured only on the backend.
+
 ## The problem and the solution
 
 Researching a collection of reports means repeatedly searching long documents
@@ -278,6 +285,10 @@ python -m scripts.test_groq
 - The first answer returned both expected facts with page citations
   (`aster.pdf`, p. 1; `borealis.pdf`, p. 3). The unanswerable question returned
   the insufficiency response with no sources.
+- The deployed Streamlit UI uploaded and indexed a synthetic PDF, then returned
+  the expected answer with a page-level citation. The deployed API also passed
+  multi-document retrieval, follow-up, session-isolation, and abstention checks
+  using the configured Groq API.
 
 ## Memory and deployment feasibility
 
@@ -299,20 +310,22 @@ The indexing peak fell **52.8%** (387.4 MiB); the QA phase peak fell **50.1%**
 22.1 MiB. Indexing took 143.5 seconds locally.
 
 Render Free web services have a 512 MiB memory limit per service. The measured
-local backend peak leaves 166.3 MiB of headroom, and the frontend measurement
-leaves 434.8 MiB. This makes two separate Free services plausible, but their
-actual cloud memory, cold-start behavior, and live end-to-end operation have
-not yet been verified. Linux CPython 3.14 dependency resolution succeeded
-without a PyTorch wheel: backend wheels totalled 92.4 MiB (65 wheels), and
-frontend wheels totalled 113.5 MiB (34 wheels). These are download sizes, not
-installed disk footprints.
+**local** backend peak leaves 166.3 MiB of headroom, and the frontend measurement
+leaves 434.8 MiB. The 150-page PDF indexing peak reduction of **52.8%** is a
+local benchmark result, not a Render measurement. Render Free does not expose
+application memory metrics, so cloud RAM usage has not been measured. Linux
+CPython 3.14 dependency resolution succeeded without a PyTorch wheel: backend
+wheels totalled 92.4 MiB (65 wheels), and frontend wheels totalled 113.5 MiB
+(34 wheels). These are download sizes, not installed disk footprints.
 
 The [`render.yaml`](./render.yaml) Blueprint defines separate FastAPI and
 Streamlit services, dynamic ports, health checks, and dashboard-entered
-environment variables. Render Free services can spin down after 15 minutes
-without traffic; local session data is lost when the backend restarts or spins
-down. **This branch is not deployed yet; there is no verified live demo URL or
-cloud memory result.**
+environment variables, both configured to track `main`. The existing Render
+services are live and their deployed endpoints have passed health and
+end-to-end functional checks. Render Free services can spin down after
+15 minutes without traffic; local session data is lost when the backend
+restarts or spins down. Cloud memory consumption and sustained-load behavior
+remain unverified.
 
 ## Application screenshots
 
