@@ -10,7 +10,7 @@ import requests
 import streamlit as st
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
-from frontend.ui_helpers import (
+from ui_helpers import (
     CONNECTION_RETRY_INTERVAL_SECONDS,
     STARTING_BACKEND_MESSAGE,
     backend_connection_state,
