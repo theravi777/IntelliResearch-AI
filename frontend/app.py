@@ -3,11 +3,20 @@
 import hashlib
 import html
 import os
+import time
 import uuid
 
 import requests
 import streamlit as st
 from streamlit.runtime.uploaded_file_manager import UploadedFile
+
+from frontend.ui_helpers import (
+    CONNECTION_RETRY_INTERVAL_SECONDS,
+    STARTING_BACKEND_MESSAGE,
+    backend_connection_state,
+    check_backend,
+    normalize_latex_markdown,
+)
 
 DEFAULT_API_URL = os.getenv(
     "INTELLIRESEARCH_API_URL",
@@ -295,19 +304,6 @@ st.markdown(
 )
 
 
-@st.cache_data(ttl=15, show_spinner=False)
-def _check_backend(api_url: str) -> tuple[bool, str]:
-    try:
-        response = requests.get(
-            f"{api_url}/health",
-            timeout=(BACKEND_CONNECT_TIMEOUT_SECONDS, 5),
-        )
-        response.raise_for_status()
-    except requests.RequestException:
-        return False, "Backend unavailable"
-    return True, "Connected"
-
-
 @st.cache_data(ttl=10, show_spinner=False)
 def _fetch_documents(api_url: str, session_id: str) -> tuple[list[str], str | None]:
     try:
@@ -408,6 +404,77 @@ def _ask_question(
     return payload
 
 
+def _start_backend_retry(api_url: str) -> None:
+    st.session_state.backend_online = False
+    st.session_state.connection_retry_started_at = time.monotonic()
+    st.session_state.connection_retry_active = bool(api_url)
+    st.session_state.backend_status = (
+        STARTING_BACKEND_MESSAGE if api_url else "Enter a backend URL."
+    )
+
+
+def _render_connection_indicator() -> None:
+    backend_online = st.session_state.backend_online
+    indicator_class = (
+        "connection-dot" if backend_online else "connection-dot offline"
+    )
+    status_text = (
+        "Backend connected"
+        if backend_online
+        else st.session_state.backend_status
+    )
+    st.markdown(
+        '<div class="connection-indicator">'
+        f'<span class="{indicator_class}"></span>'
+        f"<span>{html.escape(status_text)}</span>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+@st.fragment(run_every=f"{CONNECTION_RETRY_INTERVAL_SECONDS}s")
+def _render_backend_monitor(api_url: str) -> None:
+    _render_connection_indicator()
+    st.info(STARTING_BACKEND_MESSAGE)
+    with st.spinner("Checking the backend connection..."):
+        result = check_backend(api_url)
+    backend_online, retry_active, status = backend_connection_state(
+        result,
+        st.session_state.connection_retry_started_at,
+        time.monotonic(),
+    )
+    st.session_state.backend_online = backend_online
+    st.session_state.connection_retry_active = retry_active
+    st.session_state.backend_status = status
+    if backend_online:
+        _fetch_documents.clear()
+    if not retry_active:
+        st.rerun()
+
+
+@st.fragment
+def _render_backend_status(api_url: str) -> None:
+    if api_url and st.session_state.backend_online:
+        with st.spinner("Checking the backend connection..."):
+            result = check_backend(api_url)
+        if result.connected:
+            st.session_state.backend_status = "Backend connected"
+        elif result.retryable:
+            _start_backend_retry(api_url)
+            st.rerun()
+        else:
+            st.session_state.backend_online = False
+            st.session_state.backend_status = result.message
+
+    _render_connection_indicator()
+    if st.session_state.backend_online:
+        return
+    st.error(st.session_state.backend_status)
+    if api_url and st.button("Retry Connection", key="retry_backend_connection"):
+        _start_backend_retry(api_url)
+        st.rerun()
+
+
 if "session_id" not in st.session_state:
     st.session_state.session_id = str(uuid.uuid4())
 if "messages" not in st.session_state:
@@ -422,6 +489,18 @@ if "answer_mode" not in st.session_state:
     st.session_state.answer_mode = "concise"
 if "api_url" not in st.session_state:
     st.session_state.api_url = DEFAULT_API_URL
+if "backend_online" not in st.session_state:
+    st.session_state.backend_online = False
+if "backend_status" not in st.session_state:
+    st.session_state.backend_status = STARTING_BACKEND_MESSAGE
+if "connection_retry_active" not in st.session_state:
+    st.session_state.connection_retry_active = False
+if "connection_retry_started_at" not in st.session_state:
+    st.session_state.connection_retry_started_at = time.monotonic()
+if "connection_api_url" not in st.session_state:
+    st.session_state.connection_api_url = None
+if "indexed_documents" not in st.session_state:
+    st.session_state.indexed_documents = []
 
 with st.sidebar:
     st.markdown('<div class="brand-mark">IntelliResearch AI</div>', unsafe_allow_html=True)
@@ -433,19 +512,18 @@ with st.sidebar:
             help="FastAPI base URL. Defaults to http://127.0.0.1:8000.",
         )
     api_url = api_url_input.strip().rstrip("/")
-    backend_online, backend_status = _check_backend(api_url) if api_url else (
-        False,
-        "Enter a backend URL",
-    )
-    indicator_class = "connection-dot" if backend_online else "connection-dot offline"
-    status_text = "Backend connected" if backend_online else backend_status
-    st.markdown(
-        '<div class="connection-indicator">'
-        f'<span class="{indicator_class}"></span>'
-        f"<span>{html.escape(status_text)}</span>"
-        "</div>",
-        unsafe_allow_html=True,
-    )
+    if st.session_state.connection_api_url != api_url:
+        if st.session_state.connection_api_url is not None:
+            st.session_state.indexed_documents = []
+            st.session_state.processed_uploads = set()
+        st.session_state.connection_api_url = api_url
+        _start_backend_retry(api_url)
+
+    if api_url and st.session_state.connection_retry_active:
+        _render_backend_monitor(api_url)
+    else:
+        _render_backend_status(api_url)
+    backend_online = st.session_state.backend_online
 
     st.divider()
     st.markdown("#### Add research documents")
@@ -470,6 +548,9 @@ with st.sidebar:
         )
         if fetch_error:
             st.error(fetch_error)
+            if fetch_error == "Could not load indexed documents from the backend.":
+                _start_backend_retry(api_url)
+                st.rerun()
         else:
             indexed_name_keys = {name.casefold() for name in indexed_names}
             new_files = []
@@ -530,18 +611,27 @@ with st.sidebar:
                             st.rerun()
                 except requests.RequestException:
                     st.error("Upload failed. Check the backend connection and retry.")
+                    _start_backend_retry(api_url)
+                    st.rerun()
                 except ValueError:
                     st.error("The backend returned an invalid upload response.")
             else:
                 st.info("There are no new PDF documents to process.")
 
-    try:
+    indexed_documents = list(st.session_state.indexed_documents)
+    documents_error = None
+    if api_url and backend_online:
         indexed_documents, documents_error = _fetch_documents(
             api_url,
             st.session_state.session_id,
-        ) if api_url else ([], None)
-    except requests.RequestException:
-        indexed_documents, documents_error = [], "Could not refresh document list."
+        )
+        if documents_error == "Could not load indexed documents from the backend.":
+            _start_backend_retry(api_url)
+            st.rerun()
+        if documents_error is None:
+            st.session_state.indexed_documents = indexed_documents
+        else:
+            indexed_documents = list(st.session_state.indexed_documents)
     if documents_error:
         st.caption(documents_error)
     st.markdown(f"#### Indexed documents · {len(indexed_documents)}")
@@ -580,6 +670,8 @@ with st.sidebar:
                 st.rerun()
         except requests.RequestException:
             st.error("Could not clear conversation history from the backend.")
+            _start_backend_retry(api_url)
+            st.rerun()
 
     clear_documents = st.button(
         "Clear Documents",
@@ -597,12 +689,15 @@ with st.sidebar:
                 st.error(_response_error(response))
             else:
                 st.session_state.processed_uploads = set()
+                st.session_state.indexed_documents = []
                 st.session_state.uploader_revision += 1
                 _fetch_documents.clear()
                 st.success("Indexed documents cleared.")
                 st.rerun()
         except requests.RequestException:
             st.error("Could not clear indexed documents from the backend.")
+            _start_backend_retry(api_url)
+            st.rerun()
 
     st.markdown(
         '<div class="small-note">Your Groq API key stays in the backend.</div>',
@@ -619,6 +714,13 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+backend_online = st.session_state.backend_online
+if not backend_online:
+    if st.session_state.connection_retry_active:
+        st.info(STARTING_BACKEND_MESSAGE)
+    else:
+        st.warning(st.session_state.backend_status)
 
 if not st.session_state.messages:
     st.markdown(
@@ -650,7 +752,10 @@ if not st.session_state.messages:
 
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
-        st.markdown(message["content"])
+        content = message["content"]
+        if message["role"] == "assistant":
+            content = normalize_latex_markdown(content)
+        st.markdown(content)
         if message["role"] == "assistant":
             _render_sources(message)
             response_time = message.get("response_time_seconds")
@@ -685,6 +790,8 @@ if question:
                 st.session_state.messages.append(
                     {"role": "assistant", "content": error_message}
                 )
+                _start_backend_retry(api_url)
+                st.rerun()
             except RuntimeError as error:
                 error_message = f"I couldn't answer that yet: {error}"
                 st.error(error_message)
@@ -698,7 +805,9 @@ if question:
                     "sources": result.get("sources", []),
                     "response_time_seconds": result.get("response_time_seconds"),
                 }
-                st.markdown(assistant_message["content"])
+                st.markdown(
+                    normalize_latex_markdown(assistant_message["content"])
+                )
                 _render_sources(assistant_message)
                 if assistant_message["response_time_seconds"] is not None:
                     st.caption(

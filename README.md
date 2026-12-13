@@ -49,6 +49,7 @@ bounded conversation history to produce a grounded response.
 - Expire inactive sessions after 30 minutes and limit upload/ask request rates.
 - Summarize one or multiple documents through the RAG pipeline and temporary CLI.
 - Expose the backend through FastAPI with request validation and Swagger documentation.
+- Retry Render backend cold starts for up to 120 seconds and provide manual reconnection after timeouts.
 - Keep Groq credentials in a local `.env` file; the Streamlit frontend does not receive the key.
 
 ## Technology
